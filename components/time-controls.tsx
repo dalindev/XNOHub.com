@@ -24,7 +24,7 @@ export const TimeControls: React.FC = () => {
   const stamp = new Date(now).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
   return (
-    <div className="flex flex-col gap-1 text-xs text-gray-300 select-none">
+    <div className="flex flex-col gap-1 text-[11px] text-gray-300 select-none md:text-xs">
       <div className="font-mono">
         {stamp}
         {live ? <span className="ml-2 text-green-400">now</span> : null}
@@ -34,7 +34,7 @@ export const TimeControls: React.FC = () => {
           <button
             key={s.warp}
             onClick={() => setWarp(s.warp)}
-            className={`px-2 py-0.5 rounded border ${
+            className={`px-1.5 py-0.5 rounded border md:px-2 ${
               warp === s.warp
                 ? 'border-[#209ce9] text-[#209ce9]'
                 : 'border-gray-700 text-gray-400 hover:text-gray-200'
@@ -46,7 +46,7 @@ export const TimeControls: React.FC = () => {
         {!live && (
           <button
             onClick={resetClock}
-            className="px-2 py-0.5 rounded border border-gray-700 text-gray-400 hover:text-gray-200"
+            className="px-1.5 py-0.5 rounded border border-gray-700 text-gray-400 hover:text-gray-200 md:px-2"
           >
             Now
           </button>

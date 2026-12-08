@@ -51,7 +51,7 @@ export const SpaceDust: React.FC = () => {
   useEffect(() => () => streaks.dispose(), [streaks]);
   const live = useRef<(Grain | null)[]>(Array.from({ length: MAX }, () => null));
   const next = useRef({ single: 0, wave: 0 });
-  const tmp = useMemo(() => ({ head: new THREE.Vector3(), tail: new THREE.Vector3(), up: new THREE.Vector3() }), []);
+  const tmp = useMemo(() => ({ head: new THREE.Vector3(), tail: new THREE.Vector3(), up: new THREE.Vector3(), fwd: new THREE.Vector3() }), []);
 
   // Dev: __xno.dust() sends a wave past now.
   useEffect(() => {
@@ -74,35 +74,84 @@ export const SpaceDust: React.FC = () => {
     }
     group.position.copy(camera.position);
 
-    const add = (dir: THREE.Vector3, born: number) => {
+    const camFwd = camera.getWorldDirection(tmp.fwd);
+    const up = tmp.up.copy(camera.position).normalize();
+
+    // Every streak comes clearly from deep space (angled downward toward Earth or sweeping
+    // across the sky, never rising from Earth or flying back out of the Earthward horizon).
+    const fromSpace = (dir: THREE.Vector3) => {
+      // Ensure a clear downward-from-space component (never rising out of Earth).
+      const vertical = dir.dot(up);
+      if (vertical > -0.22) {
+        dir.addScaledVector(up, -vertical - between(0.24, 0.58)).normalize();
+      }
+      // If the camera looks down toward Earth, prevent streaks from flying back out of
+      // the Earthward direction toward the camera (which reads visually as coming from Earth).
+      if (camFwd.dot(up) < -0.05) {
+        const towardCam = -dir.dot(camFwd);
+        if (towardCam > 0.12) {
+          dir.addScaledVector(camFwd, towardCam * 1.45).normalize();
+          const v2 = dir.dot(up);
+          if (v2 > -0.22) dir.addScaledVector(up, -v2 - 0.28).normalize();
+        }
+      }
+      return dir;
+    };
+
+    const add = (dir: THREE.Vector3, born: number, speedScale = 1) => {
       const i = slots.findIndex((s) => s === null);
       if (i < 0) return;
-      // Passes through a point somewhere in front of the camera, so it crosses the view.
-      const through = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(between(30, 380)).addScaledVector(anyDirection(), between(0, 160));
-      const side = through;
-      const speed = between(1800, 3200);
+      // Passes through a point in front of the camera, biased slightly skyward so trails
+      // sweep cleanly past the satellite and across space rather than emerging from Earth.
+      const through = camFwd
+        .clone()
+        .multiplyScalar(between(45, 390))
+        .addScaledVector(anyDirection(), between(0, 150))
+        .addScaledVector(up, between(10, 95));
+      const speed = between(1800, 3100) * speedScale;
       slots[i] = {
-        from: side.addScaledVector(dir, -REACH_M), dir, born, seconds: (2 * REACH_M) / speed,
-        tailM: between(180, 460), width: between(1.6, 3), opacity: between(0.6, 1), head: pick(HEADS), trail: pick(TRAILS)
+        from: through.addScaledVector(dir, -REACH_M),
+        dir,
+        born,
+        seconds: (2 * REACH_M) / speed,
+        tailM: between(190, 480),
+        width: between(1.6, 3),
+        opacity: between(0.6, 1),
+        head: pick(HEADS),
+        trail: pick(TRAILS)
       };
     };
-    // Dust comes in from space: level with the orbit or heading down toward the
-    // Earth, never up from below.
-    const up = tmp.up.copy(camera.position).normalize();
-    const fromSpace = (dir: THREE.Vector3) => {
-      const rising = dir.dot(up);
-      return rising > 0 ? dir.addScaledVector(up, -2 * rising) : dir;
-    };
+
     const n = next.current;
     if (now > n.single) {
-      n.single = now + between(0.4, 1.8);
+      n.single = now + between(1.0, 2.8);
       add(fromSpace(anyDirection()), now);
     }
     if (now > n.wave) {
-      n.wave = now + between(5, 11);
-      const stream = fromSpace(anyDirection());
-      const count = Math.round(between(20, 42));
-      for (let k = 0; k < count; k++) add(fromSpace(stream.clone().addScaledVector(anyDirection(), 0.04).normalize()), now + between(0, 1.6));
+      n.wave = now + between(7, 13);
+      // Pick a coherent deep-space radiant sweeping sideways & downward across the view
+      // so the wave reads side-on like sheets of meteor rain passing by.
+      const side = new THREE.Vector3().crossVectors(camFwd, up);
+      if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+      side.normalize().multiplyScalar(Math.random() < 0.5 ? 1 : -1);
+      const stream = fromSpace(
+        side
+          .multiplyScalar(between(0.65, 1.0))
+          .addScaledVector(up, -between(0.35, 0.75))
+          .addScaledVector(camFwd, between(-0.1, 0.35))
+          .normalize()
+      );
+      // Release 2–3 cascading rain pulses from the same radiant for a wave-like meteor shower.
+      const pulses = Math.random() < 0.5 ? 2 : 3;
+      let cursor = 0;
+      for (let p = 0; p < pulses; p++) {
+        const count = Math.round(between(12, 20));
+        for (let k = 0; k < count; k++) {
+          const jittered = fromSpace(stream.clone().addScaledVector(anyDirection(), 0.025).normalize());
+          add(jittered, now + cursor + between(0, 0.9), between(0.9, 1.15));
+        }
+        cursor += between(0.8, 1.4);
+      }
     }
 
     for (let i = 0; i < MAX; i++) {

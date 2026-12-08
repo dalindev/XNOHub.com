@@ -49,7 +49,7 @@ export const Meteors: React.FC = () => {
   const streaks = useMemo(() => new Streaks(MAX), []);
   useEffect(() => () => streaks.dispose(), [streaks]);
   const live = useRef<(Meteor | null)[]>(Array.from({ length: MAX }, () => null));
-  const next = useRef({ sporadic: 3, fireball: 30, grazer: 50, shower: 90 });
+  const next = useRef({ sporadic: 3, fireball: 30, grazer: 50, shower: 40 });
   const tmp = useMemo(() => ({ over: new THREE.Vector3(), head: new THREE.Vector3(), tail: new THREE.Vector3(), view: new THREE.Vector3() }), []);
 
   // Dev: __xno.meteors() starts a fireball, an earthgrazer and a shower at once.
@@ -116,18 +116,22 @@ export const Meteors: React.FC = () => {
       });
     }
     if (now > n.shower) {
-      n.shower = now + between(300, 600);
-      // The stream comes down on the side the camera sees.
-      // Slanting across the view, so the paths are seen side-on, not end-on.
-      const from = new THREE.Vector3().crossVectors(view, new THREE.Vector3().randomDirection()).normalize().addScaledVector(view, -between(0.3, 0.6)).normalize();
+      n.shower = now + between(95, 190);
+      // The stream comes down from space on the side the camera sees, slanting across
+      // the view in 2–3 cascading rain waves so the parallel paths read side-on.
+      const from = new THREE.Vector3().crossVectors(view, new THREE.Vector3().randomDirection()).normalize().addScaledVector(view, -between(0.35, 0.65)).normalize();
       const head = pick(HEADS);
       const trail = pick(TRAILS);
-      for (let k = 0, made = 0; k < 300 && made < 60; k++) {
-        const over = somewhere(tmp.over);
-        const path = showerPath(over, from, between(32, 46), 260 * stretch);
-        if (!path) continue;
-        made++;
-        add({ path, born: now + between(0, 8), seconds: between(0.8, 1.8), tail: 0.8, width: between(1.8, 2.8), opacity: between(0.75, 1) * shade(over), flash: false, head, trail });
+      const waves = 3;
+      for (let w = 0; w < waves; w++) {
+        const waveStart = now + w * between(1.6, 2.4);
+        for (let k = 0, made = 0; k < 100 && made < 20; k++) {
+          const over = somewhere(tmp.over);
+          const path = showerPath(over, from, between(32, 46), 260 * stretch);
+          if (!path) continue;
+          made++;
+          add({ path, born: waveStart + between(0, 1.4), seconds: between(0.8, 1.7), tail: 0.8, width: between(1.8, 2.8), opacity: between(0.75, 1) * shade(over), flash: false, head, trail });
+        }
       }
     }
 

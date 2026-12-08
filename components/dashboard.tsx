@@ -169,7 +169,7 @@ export const Dashboard: React.FC<{ starlink: StarlinkFile | null }> = ({ starlin
   const { confirmationHistory } = useConfirmations();
   const feed = useFeedRate();
   const reps = useReps();
-  const [open, setOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 768));
+  const [open, setOpen] = useState(() => (typeof window === 'undefined' ? false : window.innerWidth >= 768));
   const sl = useMemo(() => (starlink ? starlinkSummary(starlink) : null), [starlink]);
 
   const nodes = useMemo(() => {
@@ -190,25 +190,40 @@ export const Dashboard: React.FC<{ starlink: StarlinkFile | null }> = ({ starlin
   const votes = (s.mode === 'starlink' ? stats?.space : (stats?.fibre ?? stats?.space))?.votesMs ?? null;
 
   return (
-    <div className="pointer-events-none flex max-h-full w-full flex-col items-end gap-2 text-xs text-gray-300 select-none md:w-[19.5rem]">
-      <div className="pointer-events-auto flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-white/10 bg-black/70 shadow-2xl shadow-black/40 backdrop-blur-md">
-        {/* Live feed */}
-        <button className="w-full px-4 pb-2.5 pt-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          <div className="flex items-center gap-3">
+    <div className="pointer-events-none flex max-h-full w-full items-end gap-2 text-xs text-gray-300 select-none md:w-[19.5rem] md:flex-col md:items-end">
+      <div className="pointer-events-auto flex max-h-[min(64vh,calc(100vh-8rem))] min-h-0 min-w-0 flex-1 flex-col-reverse overflow-hidden rounded-xl border border-white/15 bg-black/75 shadow-2xl shadow-black/50 backdrop-blur-md md:max-h-full md:w-full md:flex-initial md:flex-col md:border-white/10 md:bg-black/70 md:shadow-black/40">
+        {/* Live feed header: stays at the bottom of the mobile sheet (easy thumb reach), top on desktop */}
+        <button
+          className="w-full shrink-0 px-3 py-2 text-left md:px-4 md:pb-2.5 md:pt-3"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+        >
+          <div className="flex items-center gap-2.5 md:gap-3">
             <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-              <span className="text-2xl font-light leading-none tabular-nums text-white">{feed.rate.toFixed(1)}</span>
-              <span className="whitespace-nowrap text-gray-400">confirmations / s</span>
+              <span className="text-xl font-light leading-none tabular-nums text-white md:text-2xl">{feed.rate.toFixed(1)}</span>
+              <span className="whitespace-nowrap text-[11px] text-gray-400 md:text-xs">
+                <span className="md:hidden">/s</span>
+                <span className="hidden md:inline">confirmations / s</span>
+              </span>
             </div>
             <Sparkline values={feed.perSecond} />
-            {open ? <ChevronUp className="h-4 w-4 shrink-0 text-gray-500" /> : <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" />}
+            <span className="hidden md:inline-flex">
+              {open ? <ChevronUp className="h-4 w-4 shrink-0 text-gray-500" /> : <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" />}
+            </span>
+            <span className="inline-flex md:hidden">
+              {open ? <ChevronDown className="h-4 w-4 shrink-0 text-gray-400" /> : <ChevronUp className="h-4 w-4 shrink-0 text-gray-400" />}
+            </span>
           </div>
-          <div className="mt-1.5 truncate text-[11px] text-gray-500">
+          <div className="mt-1 hidden truncate text-[11px] text-gray-500 md:mt-1.5 md:block">
             {feed.total.toLocaleString('en-US')} this visit · {nodes.live} live nodes, {nodes.online} voting
           </div>
         </button>
 
         {open && (
-          <div className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-color:rgba(255,255,255,0.18)_transparent] [scrollbar-width:thin]">
+          <div className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain border-b border-white/10 [scrollbar-color:rgba(255,255,255,0.18)_transparent] [scrollbar-width:thin] md:border-b-0">
+            <div className="px-4 pb-2 pt-3 text-[11px] text-gray-500 md:hidden">
+              {feed.total.toLocaleString('en-US')} this visit · {nodes.live} live nodes, {nodes.online} voting
+            </div>
             <Section title="Latest" note={nodes.weight ? `${formatWeight(nodes.weight)} voting` : undefined}>
               {confirmationHistory.length === 0 ? (
                 <div className="text-gray-500">Waiting for the first confirmation…</div>
@@ -500,8 +515,11 @@ export const Dashboard: React.FC<{ starlink: StarlinkFile | null }> = ({ starlin
         )}
       </div>
 
-      <div className="pointer-events-auto w-full">
+      <div className="pointer-events-auto hidden w-full md:block">
         <DonationImagePopover />
+      </div>
+      <div className="pointer-events-auto shrink-0 md:hidden">
+        <DonationImagePopover compact />
       </div>
     </div>
   );

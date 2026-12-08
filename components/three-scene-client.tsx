@@ -198,8 +198,8 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         )}
       </div>
 
-      {/* The dashboard: a bar under the header on a phone, a column on the right on a wide screen */}
-      <div className="pointer-events-none absolute bottom-20 left-4 right-4 top-[4.75rem] z-10 flex flex-col items-end md:bottom-4 md:left-auto md:top-4">
+      {/* The dashboard: docked at the bottom on mobile (so it never blocks the Earth), right column on wide screens */}
+      <div className="pointer-events-none absolute bottom-6 left-4 right-4 z-20 flex flex-col justify-end md:bottom-4 md:left-auto md:right-4 md:top-4 md:justify-start">
         <Dashboard starlink={starlink} />
       </div>
 
@@ -265,7 +265,7 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         <DataSources />
       </div>
 
-      <div className="absolute bottom-8 left-4 md:left-8 z-10 flex flex-col gap-2">
+      <div className="absolute bottom-[4.75rem] left-4 z-10 flex flex-col gap-2 md:bottom-8 md:left-8">
         {hoveredNode && (
           <div className="rounded-lg bg-black/55 backdrop-blur-sm border border-white/10 text-white p-3 max-w-xs text-sm">
             <div className="font-medium">{hoveredNode.alias || `${hoveredNode.account.slice(0, 12)}…`}</div>
@@ -284,7 +284,7 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
       </div>
 
       {isStarlinkView && starlinkInfo && (
-        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none">
+        <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none md:bottom-24">
           <div className="text-base text-white">Starlink #{starlinkInfo.norad}</div>
           <div>{VERSION_NAMES[starlinkInfo.version]} (estimated from launch date) · true scale</div>
           <div>
@@ -300,7 +300,7 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
       )}
 
       {missionInfo && (isStarshipView || missionInfo.marked) && (
-        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none">
+        <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none md:bottom-24">
           <div className="text-base text-white">
             Starship · {missionInfo.phase} · {formatMet(missionInfo.t)}
           </div>
