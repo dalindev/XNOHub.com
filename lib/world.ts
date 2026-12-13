@@ -54,10 +54,15 @@ export const markerScale = () => Math.min(1, Math.max(0.15, world.earthPx / 220)
 /**
  * Deep link: ?fly=lat,lon,altKm[,headingDeg,pitchDeg]&time=ISO-8601
  * e.g. ?fly=45.98,7.66,8,200,-15&time=2026-11-20T12:00Z (Matterhorn at noon)
+ *
+ * ?city=park opens the space city on foot in its park, ?city=outside from outside.
  */
 export function parseDeepLink(search: string) {
   const q = new URLSearchParams(search);
-  const out: { fly?: NonNullable<typeof world.flyStart>; timeMs?: number } = {};
+  const out: { fly?: NonNullable<typeof world.flyStart>; timeMs?: number; city?: 'walk' | 'exterior' } = {};
+  const city = q.get('city');
+  if (city === 'park') out.city = 'walk';
+  else if (city === 'outside') out.city = 'exterior';
   const fly = q.get('fly')?.split(',').map(Number);
   if (fly && fly.length >= 3 && fly.slice(0, 3).every(Number.isFinite)) {
     const [lat, lon, altKm, heading = 0, pitch = -20] = fly;

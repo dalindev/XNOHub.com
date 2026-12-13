@@ -4,7 +4,8 @@ import React, { Suspense, useRef, useState, useEffect, useCallback, useMemo } fr
 import { Canvas } from '@react-three/fiber';
 import { PerformanceMonitor, Stats } from '@react-three/drei';
 import * as THREE from 'three';
-import { Globe, Rocket, Satellite, SkipForward } from 'lucide-react';
+import Link from 'next/link';
+import { Globe, Orbit, Rocket, Satellite, SkipForward } from 'lucide-react';
 import type { RepNode } from '@/types/index';
 import { CameraDirector } from '@/components/camera-director';
 import { CameraLook } from '@/components/camera-look';
@@ -17,6 +18,16 @@ import { TiledEarth } from '@/components/tiled-earth';
 import { StarlinkConstellation } from '@/components/starlink-constellation';
 import { StarlinkFollow, type StarlinkInfo } from '@/components/starlink-follow';
 import { StarshipMission, type MissionInfo, type StarshipCam } from '@/components/starship-mission';
+import { beginCityVisit, type SpaceCityCam, type SpaceCityInfo } from '@/lib/space-city/config';
+import type { HabitatInfo } from '@/components/habitat-walk';
+
+// The space city's code and everything it builds come only when someone goes
+// there: the hull seen from outside, and the park walked on foot with its own
+// renderer.
+const LazySpaceCity = React.lazy(() => import('@/components/space-city'));
+const LazyHabitatWalk = React.lazy(() => import('@/components/habitat-walk'));
+// The park's own display (compass, plan, telemetry): loaded with the walk.
+const LazyParkHud = React.lazy(() => import('@/components/park-hud'));
 import { StarbaseSite } from '@/components/starbase-site';
 import { formatMet } from '@/lib/missions/starship';
 import { ONBOARD_CAMS } from '@/lib/models/starship-onboard';
@@ -39,19 +50,30 @@ import { useCables } from '@/lib/cables-data';
 import { useConfirmations } from '@/providers/confirmation-provider';
 import { onConfirmation } from '@/lib/feed/bus';
 import { world, parseDeepLink, SUN_INTENSITY } from '@/lib/world';
-import { setSimTime } from '@/lib/sim-clock';
+import { setSimTime, simNowMs } from '@/lib/sim-clock';
 import { formatWeight } from '@/lib/reps';
 import { VERSION_NAMES } from '@/lib/orbits';
 import { APP_CONFIG } from '@/constants/config';
 
-// Three views: the Earth (default), riding a real Starlink, and a Starship
-// mission. Everything is drawn to real positions, sizes and times; where
-// something is too small to see it is marked, and where time is sped up the
-// UI says so.
+// Four views: the Earth (default), riding a real Starlink, a Starship mission,
+// and the space city (our own invention: walked on foot in its park, or seen
+// from outside). Everything real is drawn to real positions, sizes and times;
+// where something is too small to see it is marked, and where time is sped up
+// the UI says so.
 
 interface ThreeSceneClientProps {
   reps: RepNode[];
 }
+
+/** How long after the park first draws before a low frame rate is believed (ms). */
+const PARK_SETTLE_MS = 8000;
+/** The park while it is being opened: how far along (0 to 1), what is being made, and whether it stands. */
+interface ParkOpening {
+  done: number;
+  making: string | null;
+  ready: boolean;
+}
+const PARK_CLOSED: ParkOpening = { done: 0, making: null, ready: false };
 
 const viewButton =
   'flex select-none items-center gap-2 bg-black/30 backdrop-blur-sm border-white/15 hover:bg-black/50 hover:text-[#209ce9]';
@@ -79,6 +101,33 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
   const [starlinkPick, setStarlinkPick] = useState(0);
   const [starlinkInfo, setStarlinkInfo] = useState<StarlinkInfo | null>(null);
   const [isStarshipView, setIsStarshipView] = useState(false);
+  const [isSpaceCityView, setIsSpaceCityView] = useState(false);
+  const [spaceCityCam, setSpaceCityCam] = useState<SpaceCityCam>('walk');
+  const [spaceCityInfo, setSpaceCityInfo] = useState<SpaceCityInfo | null>(null);
+  // On foot in the park: what the walk reports goes to whoever is listening (the park's own interface).
+  const parkInfo = useRef<((info: HabitatInfo) => void) | null>(null);
+  // When the park first drew (ms on the page's clock), 0 while not in it.
+  const parkSince = useRef(0);
+  const onParkInfo = useCallback((info: HabitatInfo) => {
+    if (!parkSince.current) parkSince.current = performance.now();
+    parkInfo.current?.(info);
+  }, []);
+  const [parkOpening, setParkOpening] = useState<ParkOpening>(PARK_CLOSED);
+  const onParkProgress = useCallback((done: number, making: string | null) => {
+    setParkOpening((p) => (p.ready ? p : { done, making, ready: false }));
+  }, []);
+  const onParkReady = useCallback(() => setParkOpening({ done: 1, making: null, ready: true }), []);
+  // Into the park on foot: it is made afresh each time.
+  const walkInPark = useCallback(() => {
+    setParkOpening(PARK_CLOSED);
+    setSpaceCityCam('walk');
+  }, []);
+  // Out of the park: the city seen from outside.
+  const leavePark = useCallback(() => setSpaceCityCam('exterior'), []);
+  // A phone draws the park with fewer and smaller things.
+  const [parkQuality] = useState<'high' | 'medium'>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'
+  );
   const [launchSignal, setLaunchSignal] = useState(0);
   const [missionInfo, setMissionInfo] = useState<MissionInfo | null>(null);
   // How fast the Starship mission's clock runs: real events, sped up.
@@ -101,12 +150,14 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
     setIsFlyView(false);
     setIsStarlinkView(false);
     setIsStarshipView(false);
+    setIsSpaceCityView(false);
     setHomeSignal((n) => n + 1);
   }, []);
 
   const watchStarship = useCallback(() => {
     setIsFlyView(false);
     setIsStarlinkView(false);
+    setIsSpaceCityView(false);
     if (!missionFlying.current) setLaunchSignal((n) => n + 1);
     setIsStarshipView(true);
   }, []);
@@ -114,18 +165,24 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
   const rideStarlink = useCallback(() => {
     setIsFlyView(false);
     setIsStarshipView(false);
+    setIsSpaceCityView(false);
     setIsStarlinkView(true);
   }, []);
 
-  // Deep links: ?fly=lat,lon,altKm[,heading,pitch]&time=ISO
+  // Deep links: ?fly=lat,lon,altKm[,heading,pitch]&time=ISO, ?city=park|outside
   useEffect(() => {
     const link = parseDeepLink(window.location.search);
     if (link.timeMs !== undefined) setSimTime(link.timeMs);
     if (link.fly) {
       world.flyStart = link.fly;
       setIsFlyView(true);
+    } else if (link.city) {
+      beginCityVisit(simNowMs());
+      if (link.city === 'walk') walkInPark();
+      else setSpaceCityCam(link.city);
+      setIsSpaceCityView(true);
     }
-  }, []);
+  }, [walkInPark]);
 
   // A send of 1,000 Ӿ or more launches a Starship (one at a time); a tip
   // summons its meteor, as promised on the tip button.
@@ -145,8 +202,15 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
     []
   );
 
-  const inEarthView = !isStarlinkView && !isFlyView && !isStarshipView;
+  const inEarthView = !isStarlinkView && !isFlyView && !isStarshipView && !isSpaceCityView;
   const cameraMode = isFlyView ? 'fly' : inEarthView ? 'globe' : 'follow';
+  // On foot in the city's park: the park has the screen to itself, with its own interface.
+  const walking = isSpaceCityView && spaceCityCam === 'walk';
+  useEffect(() => {
+    if (!walking) parkSince.current = 0;
+  }, [walking]);
+  // Both draw through large float buffers: keep them near a 1080p frame.
+  const filmed = isStarshipView || walking;
 
   return (
     <div className="relative w-screen h-screen bg-black">
@@ -171,8 +235,10 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         </div>
       </div>
 
-      {/* Views: top right on a phone (icons only), top centre on a wide screen */}
-      <div className="absolute right-4 top-3 z-10 flex gap-2 md:left-1/2 md:right-auto md:top-4 md:-translate-x-1/2">
+      {/* Views: top right on a phone (icons only), top centre on a wide screen (top right in the park, whose compass has the centre) */}
+      <div
+        className={`absolute right-4 top-3 z-10 flex gap-2 ${walking ? 'md:top-4' : 'md:left-1/2 md:right-auto md:top-4 md:-translate-x-1/2'}`}
+      >
         {!inEarthView && (
           <Button onClick={toEarthView} variant="outline" size="sm" className={viewButton}>
             <Globe className="w-4 h-4 text-[#209ce9]" />
@@ -196,18 +262,28 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
             <span className="hidden md:inline">{missionInfo ? 'Watch Starship' : 'Launch Starship'}</span>
           </Button>
         )}
+        {!isSpaceCityView && (
+          <Button asChild variant="outline" size="sm" className={viewButton}>
+            <Link href="/space-city" aria-label="Space City">
+              <Orbit className="w-4 h-4 text-[#7dd3fc]" />
+              <span className="hidden md:inline">Space City</span>
+            </Link>
+          </Button>
+        )}
       </div>
 
       {/* The dashboard: docked at the bottom on mobile (so it never blocks the Earth), right column on wide screens */}
-      <div className="pointer-events-none absolute bottom-6 left-4 right-4 z-20 flex flex-col justify-end md:bottom-4 md:left-auto md:right-4 md:top-4 md:justify-start">
-        <Dashboard starlink={starlink} />
-      </div>
+      {!walking && (
+        <div className="pointer-events-none absolute bottom-6 left-4 right-4 z-20 flex flex-col justify-end md:bottom-4 md:left-auto md:right-4 md:top-4 md:justify-start">
+          <Dashboard starlink={starlink} />
+        </div>
+      )}
 
       <Canvas
         camera={cameraSettings}
-        className="w-full h-full cursor-move pointer-events-auto"
+        className={`w-full h-full pointer-events-auto ${walking ? '' : 'cursor-move'}`}
         performance={{ min: 0.5 }}
-        dpr={[1, isStarshipView ? Math.min(sharpness, lookSharpness * lookScale) : sharpness]}
+        dpr={[1, filmed ? Math.min(sharpness, lookSharpness * lookScale) : sharpness]}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
@@ -220,7 +296,9 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         {/* When the frame rate stays low for a few seconds, draw fewer pixels: a slightly softer picture that moves smoothly. */}
         <PerformanceMonitor
           onDecline={() => {
-            const next = afterDecline(isStarshipView, sharpness, lookScale);
+            // The park's first seconds (its shaders compiling, its textures going up) are not how fast it draws.
+            if (walking && !(parkSince.current && performance.now() - parkSince.current > PARK_SETTLE_MS)) return;
+            const next = afterDecline(filmed, sharpness, lookScale);
             setSharpness(next.sharpness);
             setLookScale(next.lookScale);
           }}
@@ -239,17 +317,23 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         <EarthBase />
         <TiledEarth />
         <StarbaseSite />
-        <RelayNodes />
-        <NanoRepNodes reps={reps} onNodeHover={setHoveredNode} />
+        {/* What is marked on the Earth and round it (here and in the group below) is not drawn from the park:
+            through its windows the Earth is as the eye would see it. */}
+        <group visible={!walking}>
+          <RelayNodes />
+          <NanoRepNodes reps={reps} onNodeHover={setHoveredNode} />
+        </group>
         <CityLights />
         <CloudMesh meshRef={cloudRef} />
         <Sky lightRef={lightRef} starsRef={starsRef} />
         <Aurora />
-        <Meteors />
-        <SpaceDust />
-        {starlink && <StarlinkConstellation data={starlink} />}
-        {cables && <CableLines data={cables} />}
-        {cables && <NetworkPackets reps={reps} cables={cables} />}
+        <group visible={!walking}>
+          <Meteors />
+          <SpaceDust />
+          {starlink && <StarlinkConstellation data={starlink} />}
+          {cables && <CableLines data={cables} />}
+          {cables && <NetworkPackets reps={reps} cables={cables} />}
+        </group>
 
         {/* Late loaders: keep the page up while models load */}
         <Suspense fallback={null}>
@@ -257,15 +341,52 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
           <StarshipMission launchSignal={launchSignal} follow={isStarshipView} cam={missionCam} speed={missionSpeed} onInfo={onMissionInfo} />
           <DonationAnimation />
         </Suspense>
+        {/* The space city, each part in its own boundary so that fetching one hides nothing else. */}
+        <Suspense fallback={null}>
+          {isSpaceCityView && <LazySpaceCity active={isSpaceCityView} cam={spaceCityCam} onInfo={setSpaceCityInfo} />}
+        </Suspense>
+        {/* On foot in its park (renders the frame while mounted, as the webcast camera below does). */}
+        <Suspense fallback={null}>
+          {walking && (
+            <LazyHabitatWalk quality={parkQuality} onInfo={onParkInfo} onProgress={onParkProgress} onReady={onParkReady} />
+          )}
+        </Suspense>
         {/* The webcast camera: exposure, bloom and grade (renders the frame while mounted). */}
         {isStarshipView && <CameraLook />}
       </Canvas>
 
-      <div className="absolute bottom-1 left-1/2 z-10 -translate-x-1/2">
-        <DataSources />
-      </div>
+      {!walking && (
+        <div className="absolute bottom-1 left-1/2 z-10 -translate-x-1/2">
+          <DataSources />
+        </div>
+      )}
 
-      <div className="absolute bottom-[4.75rem] left-4 z-10 flex flex-col gap-2 md:bottom-8 md:left-8">
+      {/* On foot: the park's own display. It stays empty until the park stands, and lets the pointer through but on its buttons. */}
+      {walking && (
+        <Suspense fallback={null}>
+          <LazyParkHud listen={parkInfo} ready={parkOpening.ready} city={spaceCityInfo} onLeave={leavePark} />
+        </Suspense>
+      )}
+
+      {/* While the park is being made (a few seconds): the last picture, dimmed, and how far along it is. */}
+      {walking && !parkOpening.ready && (
+        <div className="pointer-events-none absolute inset-0 z-[5] flex select-none items-center justify-center bg-black/55 backdrop-blur-sm">
+          <div className="w-72 rounded-xl border border-white/15 bg-black/75 p-4 text-center shadow-2xl shadow-black/50 backdrop-blur-md">
+            <div className="text-base text-white">The space city&apos;s park</div>
+            <div className="mt-1 text-xs text-gray-400">
+              {parkOpening.making ? `Making ${parkOpening.making}…` : 'Opening the gate…'}
+            </div>
+            <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-[#209ce9] transition-[width] duration-300 motion-reduce:transition-none"
+                style={{ width: `${Math.round(parkOpening.done * 100)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className={`absolute bottom-[4.75rem] left-4 z-10 flex-col gap-2 md:bottom-8 md:left-8 ${walking ? 'hidden' : 'flex'}`}>
         {hoveredNode && (
           <div className="rounded-lg bg-black/55 backdrop-blur-sm border border-white/10 text-white p-3 max-w-xs text-sm">
             <div className="font-medium">{hoveredNode.alias || `${hoveredNode.account.slice(0, 12)}…`}</div>
@@ -283,6 +404,28 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         <TimeControls />
       </div>
 
+      {isSpaceCityView && !walking && spaceCityInfo && (
+        <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none md:bottom-24">
+          <div className="text-base text-white">Space city · from outside</div>
+          <div>
+            an O&apos;Neill cylinder {spaceCityInfo.diameterKm.toFixed(0)} km across and {spaceCityInfo.lengthKm.toFixed(0)} km long ·{' '}
+            {spaceCityInfo.altKm.toFixed(0)} km up · {spaceCityInfo.speedKms.toFixed(2)} km/s
+          </div>
+          <div>
+            one turn in {(60 / spaceCityInfo.spinRpm).toFixed(0)} s holds people to the ground inside with {spaceCityInfo.gravityG.toFixed(2)} g
+          </div>
+          <div className="mt-1.5 flex items-center justify-center gap-1.5">
+            <button
+              onClick={walkInPark}
+              className="rounded-md border border-[#209ce9] bg-[#209ce9]/20 px-2.5 py-0.5 text-white transition-colors hover:bg-[#209ce9]/35"
+            >
+              Walk in the park
+            </button>
+          </div>
+          <div className="mt-1 text-gray-500">our own design, not a real place · true scale · drag to look round it · scroll to move in and out</div>
+        </div>
+      )}
+
       {isStarlinkView && starlinkInfo && (
         <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none md:bottom-24">
           <div className="text-base text-white">Starlink #{starlinkInfo.norad}</div>
@@ -299,7 +442,7 @@ const ThreeSceneClient: React.FC<ThreeSceneClientProps> = ({ reps }) => {
         </div>
       )}
 
-      {missionInfo && (isStarshipView || missionInfo.marked) && (
+      {missionInfo && (isStarshipView || (inEarthView && missionInfo.marked)) && (
         <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-10 text-center text-xs text-gray-300 select-none md:bottom-24">
           <div className="text-base text-white">
             Starship · {missionInfo.phase} · {formatMet(missionInfo.t)}

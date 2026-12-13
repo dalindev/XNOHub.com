@@ -61,4 +61,14 @@ describe('parseDeepLink', () => {
     expect(parseDeepLink('?fly=95,0,8').fly).toBeUndefined();
     expect(parseDeepLink('?fly=1,2&time=soon')).toEqual({});
   });
+
+  it('opens the space city on foot or from outside', async () => {
+    const { parseDeepLink } = await import('./world');
+    expect(parseDeepLink('?city=park')).toEqual({ city: 'walk' });
+    expect(parseDeepLink('?city=outside&time=2026-11-20T12:00Z')).toEqual({
+      city: 'exterior',
+      timeMs: Date.parse('2026-11-20T12:00Z')
+    });
+    expect(parseDeepLink('?city=moon')).toEqual({});
+  });
 });
